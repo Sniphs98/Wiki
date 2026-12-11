@@ -26,7 +26,13 @@ const store: ChunkStore =
 		? (await import('./store.pg')).pgChunkStore
 		: (await import('./store.sqlite')).sqliteChunkStore;
 
-const QUERY_TIMEOUT_MS = 5_000;
+// Every search waits for the semantic half, so a slow or unreachable
+// embeddings service would hold back the full-text results too. A warm
+// model answers in well under a second (Ollama on a CPU: ~30 ms).
+const QUERY_TIMEOUT_MS = 1_500;
+// After a failed query, search by full text alone for a while instead of
+// making every search wait for the timeout again.
+const QUERY_PAUSE_MS = 60_000;
 const INDEX_TIMEOUT_MS = 60_000;
 const RETRY_MS = 60_000;
 
@@ -88,6 +94,7 @@ const queue = new Set<string>();
 const failed = new Set<string>();
 let draining = false;
 let retry: ReturnType<typeof setTimeout> | null = null;
+let pausedUntil = 0;
 
 async function drain() {
 	if (draining) return;
@@ -152,6 +159,7 @@ export async function startSemanticIndex() {
  */
 export async function semanticSearch(query: string, limit: number): Promise<SearchHit[]> {
 	if (!semanticSearchEnabled || !query.trim()) return [];
+	if (Date.now() < pausedUntil) return [];
 	try {
 		await measureSearchStep('vector_load', load);
 		const [vector] = await measureSearchStep('embedding', () => embed([query], QUERY_TIMEOUT_MS));
@@ -173,7 +181,11 @@ export async function semanticSearch(query: string, limit: number): Promise<Sear
 			.slice(0, limit)
 			.map(({ hit }) => hit);
 	} catch (error) {
-		console.error('[search] Semantic search failed:', error);
+		pausedUntil = Date.now() + QUERY_PAUSE_MS;
+		console.error(
+			`[search] Semantic search failed, full text only for the next ${QUERY_PAUSE_MS / 1000} s:`,
+			error
+		);
 		return [];
 	}
 }

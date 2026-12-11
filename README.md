@@ -121,9 +121,12 @@ rendering are additional time. `fulltext` includes index preparation on first us
 docker compose logs --since=10m app | rg '\[search-timing\]'
 ```
 
-The current hybrid search waits for semantic results before returning full-text
-results. A slow embedding request can therefore delay all results until its
-five-second timeout, even when the database responds quickly.
+The hybrid search waits for semantic results before returning full-text
+results. The embedding request for a query therefore gets at most 1.5 seconds;
+if it fails or times out, the wiki searches by full text alone for the next
+minute, and the log shows `[search] Semantic search failed`. If that happens
+often, the embeddings service is too slow (e.g. Ollama loading the model after
+an idle period: set `OLLAMA_KEEP_ALIVE=-1`) or unreachable from the app.
 
 ### Links and moving pages
 
